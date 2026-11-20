@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>URL Notes</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="wrap">
+    <div class="url" id="urlText">URL: -</div>
+
+    <label for="note">Note</label>
+    <textarea id="note" rows="6" autocomplete="off" placeholder="Write a note for this page..."></textarea>
+
+    <div class="label-row">
+      <span class="label">Color</span>
+    </div>
+    <div class="swatches" id="swatches">
+      <button type="button" class="swatch" data-color="yellow" style="background:#fef9c3" title="Yellow"></button>
+      <button type="button" class="swatch" data-color="orange" style="background:#ffedd5" title="Orange"></button>
+      <button type="button" class="swatch" data-color="blue"   style="background:#dbeafe" title="Blue"></button>
+      <button type="button" class="swatch" data-color="white"  style="background:#ffffff" title="White"></button>
+      <button type="button" class="swatch" data-color="red"    style="background:#fee2e2" title="Red"></button>
+      <button type="button" class="swatch" data-color="gray"   style="background:#e5e7eb" title="Gray"></button>
+    </div>
+
+    <div class="btn-row">
+      <button id="saveBtn" type="button" class="primary">Save</button>
+      <button id="deleteBtn" type="button" class="danger">Delete</button>
+    </div>
+
+    <div id="status" class="status" aria-live="polite"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

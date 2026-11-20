@@ -1,0 +1,113 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>URL Notes navigation regression</title>
+<pre id="results">Running…</pre>
+<script>
+  const pendingReads = [];
+  let updateNote;
+  window.chrome = {
+    storage: { local: { get: key => new Promise(resolve => { pendingReads.push({ key, resolve }); }) } },
+    runtime: { onMessage: { addListener: listener => { updateNote = listener; } } }
+  };
+</script>
+<script src="../content.js"></script>
+<script type="module">
+  const results = document.getElementById('results');
+  const originalUrl = location.href;
+  const note = text => ({ text, color: 'blue' });
+  const panel = () => document.getElementById('url-notes-panel');
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
+  const pass = name => { results.textContent += `PASS ${name}\n`; };
+  const settle = async (read, value) => {
+    read.resolve(value ? { [read.key]: value } : {});
+    await Promise.resolve();
+  };
+  const finishLoad = async value => {
+    const read = pendingReads.shift();
+    assert(read?.key === `urlnote:${location.href.split('#')[0]}`, 'Destination storage key is wrong');
+    await settle(read, value);
+    assert(value ? panel()?.textContent.includes(value.text) : !panel(), 'Wrong destination note');
+  };
+  const navigate = async (name, action, value) => {
+    action();
+    assert(!panel(), `${name}: old panel remains in DOM`);
+    await finishLoad(value);
+    pass(name);
+  };
+  const traverse = async (direction, value) => {
+    const changed = new Promise(resolve => {
+      navigation.addEventListener('currententrychange', resolve, { once: true });
+    });
+    history[direction]();
+    await changed;
+    assert(!panel(), `${direction}: old panel remains in DOM`);
+    await finishLoad(value);
+    pass(direction);
+  };
+  const popupUpdate = value => updateNote({
+    type: 'NOTE_UPDATED', url: location.href.split('#')[0], note: value
+  });
+
+  try {
+    results.textContent = '';
+    await finishLoad(note('Initial saved note'));
+    pass('initial saved note');
+
+    history.pushState({ state: 1 }, '', location.href);
+    history.replaceState({ state: 2 }, '', location.href);
+    await fetch('../content.js');
+    assert(panel()?.textContent.includes('Initial saved note'), 'Same URL or fetch hid the note');
+    assert(pendingReads.length === 0, 'Same URL unnecessarily reloaded the note');
+    pass('unchanged URL and fetch preserve panel');
+
+    await navigate('pushState loads saved card', () => history.pushState({}, '', '/card/second'), note('Second card'));
+    updateNote({ type: 'NOTE_UPDATED', url: originalUrl, note: note('Stale popup note') });
+    assert(panel()?.textContent.includes('Second card'), 'Stale popup update changed destination note');
+    pass('stale popup update ignored');
+    await navigate('replaceState loads saved card', () => history.replaceState({}, '', '/card/third'), note('Third card'));
+    await navigate('query loads saved card', () => history.pushState({}, '', '?card=fourth'), note('Fourth card'));
+    await navigate('hash reloads shared note', () => { location.hash = 'fifth'; }, note('Fourth card'));
+    await traverse('back', note('Fourth card'));
+    await traverse('forward', note('Fourth card'));
+    await navigate('unsaved card stays empty', () => history.pushState({}, '', '/card/empty'), null);
+
+    history.pushState({}, '', '/card/slow');
+    const slowRead = pendingReads.shift();
+    history.pushState({}, '', '/card/fast');
+    await finishLoad(note('Fast card'));
+    await settle(slowRead, note('Slow stale card'));
+    assert(panel()?.textContent.includes('Fast card'), 'Late response overwrote current card');
+    pass('out-of-order responses keep current card');
+
+    history.pushState({}, '', '/card/away');
+    const awayRead = pendingReads.shift();
+    history.back();
+    await new Promise(resolve => {
+      navigation.addEventListener('currententrychange', resolve, { once: true });
+    });
+    await finishLoad(note('Fast card again'));
+    await settle(awayRead, note('Away stale card'));
+    assert(panel()?.textContent.includes('Fast card again'), 'Round-trip restored a stale note');
+    pass('return visit loads saved note');
+
+    history.pushState({}, '', '/card/popup-save');
+    popupUpdate(note('New popup note'));
+    await settle(pendingReads.shift(), note('Old stored note'));
+    assert(panel()?.textContent.includes('New popup note'), 'Pending read overwrote popup save');
+    pass('popup save wins over pending read');
+
+    history.pushState({}, '', '/card/popup-delete');
+    popupUpdate(null);
+    await settle(pendingReads.shift(), note('Deleted note'));
+    assert(!panel(), 'Pending read restored deleted note');
+    pass('popup delete wins over pending read');
+    assert(pendingReads.length === 0, 'Unfinished storage reads');
+    results.dataset.status = 'passed';
+  } catch (error) {
+    results.textContent += `FAIL ${error.stack}\n`;
+    results.dataset.status = 'failed';
+    throw error;
+  }
+</script>
