@@ -38,6 +38,14 @@ The note appears immediately on the active tab and on every subsequent visit to 
 
 To remove a note, open the popup on that page and click **Delete** — or manage entries directly via `chrome.storage.local` in DevTools.
 
+## Backup: export & import
+
+The **Data** select in the popup (right of **Save**/**Delete**) also works on unsupported pages.
+
+- **Export** downloads all notes as `url-notes-YYYY-MM-DD.json`, a JSON array of `{url, text, color, updatedAt}`. With no notes, nothing is downloaded.
+- **Import** reads a file in the same format. If a URL already has a note (or appears twice in the file), the one with the newer `updatedAt` wins (on a tie, the one already there or first in the file). Invalid entries (non-`http`/`https` URL, empty text) are skipped, and a status line shows the imported/skipped counts. A file that isn't a valid JSON array writes nothing.
+- On some systems Chrome closes the popup when the file picker opens, so the import does not run.
+
 ## Colors
 
 | Color  | Use it for |
@@ -57,12 +65,12 @@ To remove a note, open the popup on that page and click **Delete** — or manage
 
 ## Before I forget
 
-- No data leaves your browser. No external requests are made. (Clean & simple)
+- No data leaves your browser. No external requests are made; export and import only read and write local files. (Clean & simple)
 - As this is a personal tool, I chose not to publish it to the Chrome Web Store.
 
 ## Regression check
 
-Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, popup updates, and that panel clicks don't reach page listeners.
+Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, popup updates, and that panel clicks don't reach page listeners. `tests/export.html` and `tests/import.html` run from the same server and also report `PASS` lines for export, import conflicts, validation and the export → import round-trip.
 
 ## License
 
