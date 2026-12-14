@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>URL Notes export</title>
+<pre id="results">Running…</pre>
+<div hidden>
+  <div id="urlText"></div>
+  <textarea id="note"></textarea>
+  <div id="swatches"><button class="swatch" data-color="yellow"></button></div>
+  <button id="saveBtn"></button>
+  <button id="deleteBtn"></button>
+  <select id="dataSelect">
+    <option value="" hidden disabled selected>Data</option>
+    <option value="export">Export</option>
+    <option value="import">Import</option>
+  </select>
+  <div id="status"></div>
+</div>
+<script>
+  let storage = {};
+  let failGet = false;
+  window.chrome = {
+    tabs: { query: async () => [{ id: 1, url: 'chrome://extensions/' }], sendMessage: async () => {} },
+    storage: { local: { get: async key => {
+      if (failGet) throw new Error('storage failure');
+      return key === null ? { ...storage } : {};
+    } } }
+  };
+  const downloads = [];
+  const revoked = [];
+  const blobs = new Map();
+  URL.createObjectURL = blob => { const u = `blob:test/${blobs.size}`; blobs.set(u, blob); return u; };
+  URL.revokeObjectURL = u => { revoked.push(u); };
+  HTMLAnchorElement.prototype.click = function () {
+    downloads.push({ href: this.getAttribute('href'), name: this.download, attached: this.isConnected });
+  };
+  console.error = () => {};
+</script>
+<script src="../popup.js"></script>
+<script type="module">
+  const results = document.getElementById('results');
+  const select = document.getElementById('dataSelect');
+  const status = document.getElementById('status');
+  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const pass = name => { results.textContent += `PASS ${name}\n`; };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+  const choose = async value => {
+    select.value = value;
+    select.dispatchEvent(new Event('change'));
+    await tick();
+  };
+  const pad = n => String(n).padStart(2, '0');
+  const now = new Date();
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+  try {
+    results.textContent = '';
+    await tick();
+    assert(document.getElementById('saveBtn').disabled, 'Unsupported page was not detected');
+    assert(!select.disabled, 'Data select disabled on unsupported page');
+    pass('select enabled on unsupported page');
+
+    const a = { url: 'https://a.test/', text: 'A', color: 'blue', updatedAt: 1 };
+    const b = { url: 'https://b.test/x', text: 'B', color: 'red', updatedAt: 2 };
+    storage = { 'urlnote:https://a.test/': a, 'urlnote:https://b.test/x': b, settings: { x: 1 }, 'other:urlnote:': 3 };
+    await choose('export');
+    assert(downloads.length === 1, 'Expected one download');
+    const [d] = downloads;
+    assert(d.attached, 'Link not attached when clicked');
+    assert(d.name === `url-notes-${today}.json`, `Wrong filename ${d.name}`);
+    const blob = blobs.get(d.href);
+    assert(blob.type === 'application/json', 'Wrong blob type');
+    const text = await blob.text();
+    assert(text === JSON.stringify([a, b], null, 2), 'Wrong JSON content');
+    assert(Array.isArray(JSON.parse(text)), 'Not an array');
+    assert(revoked.includes(d.href), 'Object URL not revoked');
+    assert(!document.querySelector('a[download]'), 'Temporary link left in DOM');
+    assert(status.textContent === 'Exported 2 notes.', `Wrong status ${status.textContent}`);
+    assert(select.value === '' && select.selectedIndex === 0, 'Select not reset');
+    pass('export downloads only urlnote entries');
+
+    storage = { settings: { x: 1 } };
+    await choose('export');
+    assert(downloads.length === 1, 'Downloaded with no notes');
+    assert(status.textContent === 'No notes to export.', 'Wrong empty status');
+    assert(select.selectedIndex === 0, 'Select not reset');
+    pass('empty storage shows status, no download');
+
+    failGet = true;
+    await choose('export');
+    failGet = false;
+    assert(downloads.length === 1, 'Downloaded on error');
+    assert(status.textContent === 'An error occurred while exporting.', 'Wrong error status');
+    pass('storage error shows error status');
+
+    status.textContent = 'unchanged';
+    storage = { 'urlnote:https://a.test/': a };
+    await choose('import');
+    assert(downloads.length === 1 && status.textContent === 'unchanged', 'Import did something');
+    assert(select.selectedIndex === 0, 'Select not reset after import');
+    pass('import only resets select');
+  } catch (error) {
+    results.textContent += `FAIL ${error.message}\n`;
+  }
+</script>

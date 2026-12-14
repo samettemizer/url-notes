@@ -28,6 +28,12 @@
     <div class="btn-row">
       <button id="saveBtn" type="button" class="primary">Save</button>
       <button id="deleteBtn" type="button" class="danger">Delete</button>
+      <span class="btn-sep" aria-hidden="true"></span>
+      <select id="dataSelect" class="data-select" aria-label="Data tools: export or import notes">
+        <option value="" hidden disabled selected>Data</option>
+        <option value="export">Export</option>
+        <option value="import">Import</option>
+      </select>
     </div>
 
     <div id="status" class="status" aria-live="polite"></div>

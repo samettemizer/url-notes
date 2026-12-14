@@ -8,6 +8,7 @@ const deleteBtn = document.getElementById('deleteBtn');
 const statusEl = document.getElementById('status');
 const urlText = document.getElementById('urlText');
 const swatchesEl = document.getElementById('swatches');
+const dataSelect = document.getElementById('dataSelect');
 
 let currentTab = null;
 let currentUrl = null;
@@ -155,6 +156,55 @@ deleteBtn.addEventListener('click', async () => {
     setStatus('An error occurred while deleting.', true);
   } finally {
     deleteBtn.disabled = false;
+  }
+});
+
+function formatLocalDate(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function downloadJson(filename, data) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+  }
+}
+
+async function exportNotes() {
+  try {
+    const all = await chrome.storage.local.get(null);
+    const notes = Object.entries(all)
+      .filter(([key]) => key.startsWith(STORAGE_PREFIX))
+      .map(([, note]) => note);
+
+    if (notes.length === 0) {
+      setStatus('No notes to export.', true);
+      return;
+    }
+
+    downloadJson(`url-notes-${formatLocalDate(new Date())}.json`, notes);
+    setStatus(`Exported ${notes.length} notes.`);
+  } catch (error) {
+    console.error(error);
+    setStatus('An error occurred while exporting.', true);
+  }
+}
+
+dataSelect.addEventListener('change', async () => {
+  const action = dataSelect.value;
+  dataSelect.value = '';
+
+  if (action === 'export') {
+    await exportNotes();
   }
 });
 
