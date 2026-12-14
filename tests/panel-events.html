@@ -1,0 +1,114 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>URL Notes panel event isolation</title>
+<pre id="results">Running…</pre>
+<div id="modal"><input id="modalInput" value="card title"><button id="outside">outside</button></div>
+<script>
+  let updateNote;
+  window.chrome = {
+    storage: { local: { get: async key => ({ [key]: { text: 'Panel note', color: 'yellow' } }) } },
+    runtime: { onMessage: { addListener: listener => { updateNote = listener; } } }
+  };
+</script>
+<script src="../content.js"></script>
+<script>
+  // Page script loaded after the content script: "close modal" handlers like Trello's.
+  const GUARDED = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick',
+    'auxclick', 'contextmenu', 'touchstart', 'touchend'];
+  const reached = [];
+  for (const type of GUARDED) {
+    window.addEventListener(type, () => reached.push(`window-capture:${type}`), true);
+    document.addEventListener(type, () => reached.push(`document-capture:${type}`), true);
+    document.addEventListener(type, () => reached.push(`bubble:${type}`));
+  }
+  document.getElementById('modal').addEventListener('focusout', () => reached.push('focusout'));
+</script>
+<script type="module">
+  const results = document.getElementById('results');
+  const input = document.getElementById('modalInput');
+  const panel = () => document.getElementById('url-notes-panel');
+  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const init = { bubbles: true, cancelable: true, composed: true };
+  const fire = (target, type) => {
+    const event = type.startsWith('pointer') ? new PointerEvent(type, init)
+      : type.startsWith('touch') ? new Event(type, init)
+      : new MouseEvent(type, init);
+    target.dispatchEvent(event);
+    return event;
+  };
+  // Mouse click with the browser's default focus behaviour: an un-cancelled mousedown
+  // on a non-focusable element moves focus away from the focused input.
+  const realClick = target => {
+    fire(target, 'pointerdown');
+    const mousedown = fire(target, 'mousedown');
+    if (!mousedown.defaultPrevented) document.activeElement?.blur();
+    fire(target, 'pointerup');
+    fire(target, 'mouseup');
+    fire(target, 'click');
+    return mousedown;
+  };
+  const showPanel = () => {
+    updateNote({ type: 'NOTE_UPDATED', url: location.href.split('#')[0], note: { text: 'Panel note', color: 'blue' } });
+    assert(panel(), 'Panel not rendered');
+  };
+  const prepare = () => {
+    showPanel();
+    input.focus();
+    reached.length = 0;
+  };
+  let failed = false;
+  const test = (name, fn) => {
+    try {
+      fn();
+      results.textContent += `PASS ${name}\n`;
+    } catch (error) {
+      failed = true;
+      results.textContent += `FAIL ${name}: ${error.message}\n`;
+    }
+  };
+
+  results.textContent = '';
+  if (document.readyState === 'loading') {
+    await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+  }
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert(panel(), 'Initial panel not rendered');
+
+  test('click on note body stays inside panel and keeps text selectable', () => {
+    prepare();
+    const mousedown = realClick(panel().lastChild);
+    assert(panel(), 'Body click removed the panel');
+    assert(!mousedown.defaultPrevented, 'Body mousedown was cancelled');
+    const pageHits = reached.filter(hit => hit !== 'focusout');
+    assert(pageHits.length === 0, `Page saw: ${pageHits.join(', ')}`);
+  });
+
+  test('every guarded event on body and close button stays inside panel', () => {
+    prepare();
+    for (const type of GUARDED) fire(panel().lastChild, type);
+    for (const type of ['dblclick', 'auxclick', 'contextmenu', 'touchstart', 'touchend']) fire(panel().firstChild, type);
+    assert(panel(), 'Non-click events removed the panel');
+    assert(reached.length === 0, `Page saw: ${reached.join(', ')}`);
+  });
+
+  test('close button closes panel without page events or focus loss', () => {
+    prepare();
+    const mousedown = realClick(panel().firstChild);
+    assert(!panel(), 'Close button did not remove the panel');
+    assert(document.activeElement === input, `Focus left the modal; page saw: ${reached.join(', ')}`);
+    assert(reached.length === 0, `Page saw: ${reached.join(', ')}`);
+    assert(mousedown.defaultPrevented, 'Close mousedown not cancelled');
+  });
+
+  test('clicks outside the panel still reach the page', () => {
+    prepare();
+    const mousedown = realClick(document.getElementById('outside'));
+    assert(panel(), 'Outside click removed the panel');
+    assert(!mousedown.defaultPrevented, 'Outside mousedown was cancelled');
+    for (const hit of ['window-capture:click', 'document-capture:mousedown', 'bubble:pointerdown', 'focusout']) {
+      assert(reached.includes(hit), `Page missed ${hit}`);
+    }
+  });
+
+  results.dataset.status = failed ? 'failed' : 'passed';
+</script>

@@ -70,7 +70,7 @@ The **Data** select in the popup (right of **Save**/**Delete**) also works on un
 
 ## Regression check
 
-Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, popup updates, and that panel clicks don't reach page listeners. `tests/export.html` and `tests/import.html` run from the same server and also report `PASS` lines for export, import conflicts, validation and the export → import round-trip.
+Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, popup updates, and that panel clicks don't reach page listeners. `tests/export.html` and `tests/import.html` run from the same server and also report `PASS` lines for export, import conflicts, validation and the export → import round-trip. `tests/panel-events.html` checks that clicks on the note panel reach no page listener in any phase, that the `×` doesn't move focus, and that clicks elsewhere still reach the page.
 
 ## License
 

@@ -1,6 +1,7 @@
 const STORAGE_PREFIX = 'urlnote:';
 const PANEL_ID = 'url-notes-panel';
 // Interactions with the panel must not reach host-page handlers (e.g. "click outside modal" closers).
+// Guarded by window capture listeners registered at document_start, ahead of any page listener.
 const PANEL_GUARDED_EVENTS = [
   'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick',
   'auxclick', 'contextmenu', 'touchstart', 'touchend'
@@ -47,9 +48,6 @@ function renderPanel(note) {
   const panel = document.createElement('div');
   panel.id = PANEL_ID;
   panel.setAttribute('data-url-notes', '1');
-  for (const type of PANEL_GUARDED_EVENTS) {
-    panel.addEventListener(type, event => event.stopPropagation());
-  }
 
   Object.assign(panel.style, {
     position: 'fixed',
@@ -83,7 +81,7 @@ function renderPanel(note) {
     userSelect: 'none'
   });
   closeBtn.title = 'Close (hides until next visit)';
-  closeBtn.addEventListener('click', () => panel.remove());
+  closeBtn.setAttribute('data-url-notes-close', '1');
 
   const body = document.createElement('div');
   body.style.paddingRight = '14px';
@@ -103,6 +101,32 @@ function renderPanel(note) {
   } else {
     attach();
   }
+}
+
+// Stops panel events before page listeners see them, so the panel's own actions run here.
+function guardPanelEvent(event) {
+  const panel = document.getElementById(PANEL_ID);
+  if (!panel || !(event.target instanceof Node) || !panel.contains(event.target)) {
+    return;
+  }
+
+  event.stopImmediatePropagation();
+
+  const closeBtn = panel.querySelector('[data-url-notes-close]');
+  if (!closeBtn || !closeBtn.contains(event.target)) {
+    return;
+  }
+
+  if (event.type === 'mousedown') {
+    // Keep focus where it is (e.g. inside a page modal that closes on focus loss).
+    event.preventDefault();
+  } else if (event.type === 'click') {
+    panel.remove();
+  }
+}
+
+for (const type of PANEL_GUARDED_EVENTS) {
+  window.addEventListener(type, guardPanelEvent, true);
 }
 
 async function loadNote() {
