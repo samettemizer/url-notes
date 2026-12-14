@@ -1,5 +1,10 @@
 const STORAGE_PREFIX = 'urlnote:';
 const PANEL_ID = 'url-notes-panel';
+// Interactions with the panel must not reach host-page handlers (e.g. "click outside modal" closers).
+const PANEL_GUARDED_EVENTS = [
+  'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick',
+  'auxclick', 'contextmenu', 'touchstart', 'touchend'
+];
 let navigationRevision = 0;
 
 const COLORS = {
@@ -42,6 +47,9 @@ function renderPanel(note) {
   const panel = document.createElement('div');
   panel.id = PANEL_ID;
   panel.setAttribute('data-url-notes', '1');
+  for (const type of PANEL_GUARDED_EVENTS) {
+    panel.addEventListener(type, event => event.stopPropagation());
+  }
 
   Object.assign(panel.style, {
     position: 'fixed',

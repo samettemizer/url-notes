@@ -103,6 +103,36 @@
     await settle(pendingReads.shift(), note('Deleted note'));
     assert(!panel(), 'Pending read restored deleted note');
     pass('popup delete wins over pending read');
+
+    popupUpdate(note('Click guard'));
+    const guarded = ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'dblclick',
+      'auxclick', 'contextmenu', 'touchstart', 'touchend'];
+    const leaked = [];
+    const count = event => { leaked.push(`${event.currentTarget === window ? 'window' : 'document'}:${event.type}`); };
+    for (const type of guarded) {
+      document.addEventListener(type, count);
+      window.addEventListener(type, count);
+    }
+    const fire = (target, type) => {
+      const init = { bubbles: true, cancelable: true, composed: true };
+      const event = type.startsWith('pointer') ? new PointerEvent(type, init)
+        : type.startsWith('touch') ? new Event(type, init)
+        : new MouseEvent(type, init);
+      target.dispatchEvent(event);
+    };
+    try {
+      for (const type of guarded) fire(panel().lastChild, type);
+      assert(panel(), 'Clicking the note body removed the note');
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) fire(panel().firstChild, type);
+      assert(!panel(), 'Close button did not remove the note');
+      assert(leaked.length === 0, `Panel events reached page listeners: ${leaked.join(', ')}`);
+    } finally {
+      for (const type of guarded) {
+        document.removeEventListener(type, count);
+        window.removeEventListener(type, count);
+      }
+    }
+    pass('panel interactions stay inside panel');
     assert(pendingReads.length === 0, 'Unfinished storage reads');
     results.dataset.status = 'passed';
   } catch (error) {

@@ -62,7 +62,7 @@ To remove a note, open the popup on that page and click **Delete** — or manage
 
 ## Regression check
 
-Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, and popup updates.
+Run `python3 -m http.server 8765` in this folder, then open `http://localhost:8765/tests/navigation.html` in Chrome. The check uses real browser navigation with an in-memory extension API stub and reports `PASS` for destination notes, panel removal, unchanged URLs, out-of-order reads, popup updates, and that panel clicks don't reach page listeners.
 
 ## License
 
