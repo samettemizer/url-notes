@@ -1,0 +1,180 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>URL Notes import</title>
+<pre id="results">Running…</pre>
+<div hidden>
+  <div id="urlText"></div>
+  <textarea id="note"></textarea>
+  <div id="swatches"><button class="swatch" data-color="yellow"></button></div>
+  <button id="saveBtn"></button>
+  <button id="deleteBtn"></button>
+  <select id="dataSelect">
+    <option value="" hidden disabled selected>Data</option>
+    <option value="export">Export</option>
+    <option value="import">Import</option>
+  </select>
+  <input type="file" id="importInput">
+  <div id="status"></div>
+</div>
+<script>
+  let storage = {};
+  const setCalls = [];
+  const messages = [];
+  const pick = keys => {
+    if (keys === null) return { ...storage };
+    const out = {};
+    for (const k of [].concat(keys)) if (k in storage) out[k] = storage[k];
+    return out;
+  };
+  window.chrome = {
+    tabs: {
+      query: async () => [{ id: 7, url: 'https://cur.test/page#top' }],
+      sendMessage: async (tabId, message) => { messages.push({ tabId, message }); }
+    },
+    storage: { local: {
+      get: async keys => pick(keys),
+      set: async items => { setCalls.push(items); Object.assign(storage, items); }
+    } }
+  };
+  const blobs = new Map();
+  let lastDownload = null;
+  URL.createObjectURL = blob => { const u = `blob:test/${blobs.size}`; blobs.set(u, blob); return u; };
+  URL.revokeObjectURL = () => {};
+  HTMLAnchorElement.prototype.click = function () { lastDownload = blobs.get(this.getAttribute('href')); };
+  console.error = () => {};
+</script>
+<script src="../popup.js"></script>
+<script type="module">
+  const results = document.getElementById('results');
+  const select = document.getElementById('dataSelect');
+  const input = document.getElementById('importInput');
+  const status = document.getElementById('status');
+  const noteEl = document.getElementById('note');
+  const assert = (condition, message) => { if (!condition) throw new Error(message); };
+  const pass = name => { results.textContent += `PASS ${name}\n`; };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const reset = initial => {
+    storage = { ...initial };
+    setCalls.length = 0;
+    messages.length = 0;
+  };
+  const importText = async text => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], 'notes.json', { type: 'application/json' }));
+    input.files = dt.files;
+    status.textContent = '';
+    input.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 200 && !status.textContent; i++) await tick();
+    assert(status.textContent, 'Import did not finish');
+  };
+  const importJson = data => importText(JSON.stringify(data));
+  const n = (url, text, updatedAt, color = 'blue') => ({ url, text, color, updatedAt });
+  const key = url => `urlnote:${url}`;
+
+  try {
+    results.textContent = '';
+    await tick();
+
+    let pickerOpened = 0;
+    input.click = () => { pickerOpened++; };
+    select.value = 'import';
+    select.dispatchEvent(new Event('change'));
+    await tick();
+    assert(pickerOpened === 1, 'Import did not open file picker');
+    assert(select.selectedIndex === 0, 'Select not reset');
+    pass('import option opens picker and resets select');
+
+    reset({ other: 1 });
+    await importJson([n('https://a.test/x#frag', '  Hello  ', 5, 'red'), n('http://b.test/', 'B', 6)]);
+    assert(setCalls.length === 1, 'Expected one set call');
+    assert(same(setCalls[0], {
+      [key('https://a.test/x')]: n('https://a.test/x', 'Hello', 5, 'red'),
+      [key('http://b.test/')]: n('http://b.test/', 'B', 6)
+    }), 'Wrong written notes');
+    assert(status.textContent === 'Imported 2, skipped 0 (older or invalid).', `Wrong status ${status.textContent}`);
+    assert(input.value === '', 'Input value not reset');
+    assert(messages.length === 0, 'Notified for unrelated URL');
+    pass('valid import writes normalized notes in one set');
+
+    const existing = n('https://a.test/', 'Existing', 100);
+    reset({ [key('https://a.test/')]: existing });
+    await importJson([n('https://a.test/', 'Older', 50), n('https://a.test/#x', 'Same', 100)]);
+    assert(setCalls.length === 0, 'Wrote despite newer existing note');
+    assert(same(storage[key('https://a.test/')], existing), 'Existing note changed');
+    assert(status.textContent === 'Imported 0, skipped 2 (older or invalid).', `Wrong status ${status.textContent}`);
+    pass('existing newer or equal note kept');
+
+    reset({ [key('https://a.test/')]: existing });
+    await importJson([n('https://a.test/', 'Newer', 101)]);
+    assert(setCalls.length === 1 && storage[key('https://a.test/')].text === 'Newer', 'Newer file note not written');
+    assert(status.textContent === 'Imported 1, skipped 0 (older or invalid).', 'Wrong status');
+    pass('newer file note overwrites');
+
+    reset({});
+    await importJson([n('https://d.test/', 'Mid', 2), n('https://d.test/', 'Latest', 3), n('https://d.test/#h', 'Old', 1)]);
+    assert(setCalls.length === 1 && same(setCalls[0], { [key('https://d.test/')]: n('https://d.test/', 'Latest', 3) }), 'Wrong duplicate winner');
+    assert(status.textContent === 'Imported 1, skipped 2 (older or invalid).', `Wrong status ${status.textContent}`);
+    pass('within-file duplicate: highest updatedAt wins');
+
+    reset({});
+    const before = Date.now();
+    await importJson([
+      n('ftp://x.test/', 'ftp', 1), n('https://', 'bad url', 1), n('https://e.test/', '   ', 1),
+      { url: 'https://e.test/', text: 5 }, null, 42, 'str',
+      { url: 'https://f.test/', text: 'F', color: 'purple', updatedAt: 'soon', extra: 'drop' }
+    ]);
+    const f = storage[key('https://f.test/')];
+    assert(setCalls.length === 1 && Object.keys(setCalls[0]).length === 1, 'Wrong write for invalid entries');
+    assert(f.color === 'yellow', 'Invalid color not defaulted');
+    assert(f.updatedAt >= before && f.updatedAt <= Date.now(), 'Invalid updatedAt not replaced with now');
+    assert(same(Object.keys(f), ['url', 'text', 'color', 'updatedAt']), 'Extra fields kept');
+    assert(status.textContent === 'Imported 1, skipped 7 (older or invalid).', `Wrong status ${status.textContent}`);
+    pass('invalid entries skipped and counted');
+
+    for (const [label, text] of [['broken JSON', '[{"url":'], ['object root', '{"a":1}'], ['null root', 'null']]) {
+      reset({});
+      await importText(text);
+      assert(setCalls.length === 0, `${label}: wrote data`);
+      assert(status.textContent === 'Invalid file: expected a URL Notes export.', `${label}: wrong status`);
+      assert(status.style.color === 'rgb(252, 165, 165)', `${label}: not error styled`);
+      pass(`${label} rejected without write`);
+    }
+
+    reset({});
+    chrome.storage.local.set = async () => { throw new Error('quota'); };
+    await importJson([n('https://g.test/', 'G', 1)]);
+    chrome.storage.local.set = async items => { setCalls.push(items); Object.assign(storage, items); };
+    assert(status.textContent === 'An error occurred while importing.', 'Wrong storage error status');
+    pass('storage error shows error status');
+
+    reset({});
+    noteEl.value = '';
+    const cur = n('https://cur.test/page#other', 'Current page note', 9, 'orange');
+    await importJson([cur]);
+    const stored = n('https://cur.test/page', 'Current page note', 9, 'orange');
+    assert(noteEl.value === 'Current page note', 'Popup not refreshed');
+    assert(messages.length === 1 && messages[0].tabId === 7, 'Content script not notified');
+    assert(same(messages[0].message, { type: 'NOTE_UPDATED', url: 'https://cur.test/page', note: stored }), 'Wrong notify payload');
+    pass('current URL import refreshes popup and notifies page');
+
+    const original = {
+      [key('https://r1.test/a')]: n('https://r1.test/a', 'One', 11, 'gray'),
+      [key('https://r2.test/b?q=1')]: n('https://r2.test/b?q=1', 'Two\nlines', 22, 'white'),
+      settings: { keep: true }
+    };
+    reset(original);
+    select.value = 'export';
+    select.dispatchEvent(new Event('change'));
+    await tick();
+    const exported = await lastDownload.text();
+    reset({});
+    await importText(exported);
+    const { settings, ...notesOnly } = original;
+    assert(same(storage, notesOnly), 'Round-trip data differs');
+    assert(status.textContent === 'Imported 2, skipped 0 (older or invalid).', 'Wrong round-trip status');
+    pass('export then import round-trips');
+  } catch (error) {
+    results.textContent += `FAIL ${error.message}\n`;
+  }
+</script>

@@ -9,6 +9,7 @@ const statusEl = document.getElementById('status');
 const urlText = document.getElementById('urlText');
 const swatchesEl = document.getElementById('swatches');
 const dataSelect = document.getElementById('dataSelect');
+const importInput = document.getElementById('importInput');
 
 let currentTab = null;
 let currentUrl = null;
@@ -199,12 +200,115 @@ async function exportNotes() {
   }
 }
 
+function sanitizeImportedNote(entry) {
+  if (typeof entry !== 'object' || entry === null || !isHttpUrl(entry.url)) {
+    return null;
+  }
+
+  let url;
+  try {
+    url = normalizeUrl(entry.url);
+  } catch (error) {
+    return null;
+  }
+
+  const text = typeof entry.text === 'string' ? entry.text.trim() : '';
+  if (!text) {
+    return null;
+  }
+
+  return {
+    url,
+    text,
+    color: VALID_COLORS.includes(entry.color) ? entry.color : DEFAULT_COLOR,
+    updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now()
+  };
+}
+
+async function importNotes(file) {
+  try {
+    let entries;
+    try {
+      entries = JSON.parse(await file.text());
+    } catch (parseError) {
+      entries = null;
+    }
+
+    if (!Array.isArray(entries)) {
+      setStatus('Invalid file: expected a URL Notes export.', true);
+      return;
+    }
+
+    let skipped = 0;
+    const candidates = new Map();
+
+    for (const entry of entries) {
+      const note = sanitizeImportedNote(entry);
+      if (!note) {
+        skipped++;
+        continue;
+      }
+
+      const key = getStorageKey(note.url);
+      const previous = candidates.get(key);
+      if (previous) {
+        skipped++;
+        if (note.updatedAt <= previous.updatedAt) {
+          continue;
+        }
+      }
+      candidates.set(key, note);
+    }
+
+    const toWrite = {};
+    let imported = 0;
+
+    if (candidates.size > 0) {
+      const existing = await chrome.storage.local.get([...candidates.keys()]);
+      for (const [key, note] of candidates) {
+        if (existing[key] && !(note.updatedAt > existing[key].updatedAt)) {
+          skipped++;
+          continue;
+        }
+        toWrite[key] = note;
+        imported++;
+      }
+    }
+
+    if (imported > 0) {
+      await chrome.storage.local.set(toWrite);
+
+      const currentNote = currentUrl ? toWrite[getStorageKey(currentUrl)] : null;
+      if (currentNote) {
+        await loadExistingNote(currentUrl);
+        await notifyContentScript(currentNote);
+      }
+    }
+
+    setStatus(`Imported ${imported}, skipped ${skipped} (older or invalid).`);
+  } catch (error) {
+    console.error(error);
+    setStatus('An error occurred while importing.', true);
+  }
+}
+
 dataSelect.addEventListener('change', async () => {
   const action = dataSelect.value;
   dataSelect.value = '';
 
   if (action === 'export') {
     await exportNotes();
+  } else if (action === 'import') {
+    importInput.click();
+  }
+});
+
+importInput.addEventListener('change', async () => {
+  const file = importInput.files[0];
+  importInput.value = '';
+
+  if (file) {
+    await importNotes(file);
   }
 });
 
